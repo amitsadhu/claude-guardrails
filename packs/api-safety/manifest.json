@@ -1,0 +1,22 @@
+{
+  "name": "api-safety",
+  "description": "Blocks destructive HTTP methods (DELETE/PUT/POST/PATCH) to external APIs",
+  "version": "1.0.0",
+  "risk_level": "critical",
+  "event": "PreToolUse",
+  "matcher": "Bash",
+  "blocks": [
+    "curl -X DELETE to external endpoints",
+    "curl -X PUT to external endpoints",
+    "curl -X POST to external endpoints (explicit or implicit via -d/--data/--json)",
+    "curl -X PATCH to external endpoints",
+    "wget with POST data to external endpoints"
+  ],
+  "allows": [
+    "All GET requests",
+    "Requests to localhost/127.0.0.1/::1",
+    "Requests to *.local/*.internal/*.test domains",
+    "Requests to allowlisted endpoints"
+  ],
+  "allowlist_file": "api-safety.allow"
+}
