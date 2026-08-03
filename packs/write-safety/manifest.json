@@ -1,0 +1,19 @@
+{
+  "name": "write-safety",
+  "description": "Guards Write/Edit/MultiEdit, which never pass through the Bash-matched packs",
+  "version": "1.0.0",
+  "risk_level": "critical",
+  "event": "PreToolUse",
+  "matcher": "Write|Edit|MultiEdit",
+  "blocks": [
+    "Writing .env, .pem, .key, .p12, .pfx, .keystore, .netrc, .npmrc, .htpasswd",
+    "Writing any path containing 'credential'",
+    "Writing anywhere under .ssh/, .aws/, .gnupg/, .config/gcloud/"
+  ],
+  "allows": [
+    "Template files: *.example, *.sample, *.template, *.dist",
+    "All other file paths",
+    "Paths matching the allowlist file"
+  ],
+  "allowlist_file": "write-safety.allow"
+}

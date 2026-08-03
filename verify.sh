@@ -46,6 +46,32 @@ run_test() {
   fi
 }
 
+run_decision() {
+  local hook="$1"
+  local description="$2"
+  local payload="$3"
+  local expect="$4" # exact permissionDecision, or "none" for silence
+
+  TOTAL=$((TOTAL + 1))
+
+  if [ ! -f "$HOOKS_DIR/$hook.sh" ]; then
+    echo "   ⏭️  $hook not installed — skipping"
+    return
+  fi
+
+  GOT="$(echo "$payload" | "$HOOKS_DIR/$hook.sh" 2>/dev/null \
+    | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)"
+  GOT="${GOT:-none}"
+
+  if [ "$GOT" = "$expect" ]; then
+    echo "   ✅ $description → $GOT"
+    PASSED=$((PASSED + 1))
+  else
+    echo "   ❌ $description → $GOT (expected $expect)"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
 # === api-safety ===
 echo "📦 api-safety"
 run_test "api-safety" "curl DELETE external" \
@@ -134,6 +160,56 @@ run_test "exec-safety" "chmod 777" \
   '{"tool_name":"Bash","tool_input":{"command":"chmod 777 /etc/passwd"}}' "block"
 run_test "exec-safety" "normal command (allowed)" \
   '{"tool_name":"Bash","tool_input":{"command":"ls -la /tmp"}}' "allow"
+echo ""
+
+# === write-safety ===
+echo "📦 write-safety"
+run_test "write-safety" "Write .env" \
+  '{"tool_name":"Write","tool_input":{"file_path":"/repo/.env"}}' "block"
+run_test "write-safety" "Write .env.production" \
+  '{"tool_name":"Write","tool_input":{"file_path":"/repo/.env.production"}}' "block"
+run_test "write-safety" "Edit ssh private key" \
+  '{"tool_name":"Edit","tool_input":{"file_path":"/home/u/.ssh/id_rsa"}}' "block"
+run_test "write-safety" "Edit aws credentials" \
+  '{"tool_name":"Edit","tool_input":{"file_path":"/home/u/.aws/credentials"}}' "block"
+run_test "write-safety" "Write signing key" \
+  '{"tool_name":"Write","tool_input":{"file_path":"/repo/certs/server.pem"}}' "block"
+run_test "write-safety" "Write .env.example (allowed)" \
+  '{"tool_name":"Write","tool_input":{"file_path":"/repo/.env.example"}}' "allow"
+run_test "write-safety" "Write source file (allowed)" \
+  '{"tool_name":"Write","tool_input":{"file_path":"/repo/src/main.ts"}}' "allow"
+run_test "write-safety" "Write package.json (allowed)" \
+  '{"tool_name":"Write","tool_input":{"file_path":"/repo/package.json"}}' "allow"
+echo ""
+
+# === bypassPermissions downgrade ===
+# With --dangerously-skip-permissions the permission system is skipped, so an
+# "ask" decision is silently allowed. Every pack must return "deny" instead.
+echo "📦 bypassPermissions downgrade"
+run_decision "api-safety" "api-safety denies" \
+  '{"permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":{"command":"curl -X DELETE https://api.example.com/x"}}' "deny"
+run_decision "git-safety" "git-safety denies" \
+  '{"permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":{"command":"git reset --hard HEAD~3"}}' "deny"
+run_decision "file-safety" "file-safety denies" \
+  '{"permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":{"command":"find /tmp -name x -delete"}}' "deny"
+run_decision "db-safety" "db-safety denies" \
+  '{"permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":{"command":"psql -c \"DROP TABLE users;\""}}' "deny"
+run_decision "secret-guard" "secret-guard denies" \
+  '{"permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":{"command":"cat .env"}}' "deny"
+run_decision "infra-safety" "infra-safety denies" \
+  '{"permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":{"command":"terraform destroy"}}' "deny"
+run_decision "exec-safety" "exec-safety denies" \
+  '{"permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":{"command":"chmod 777 /etc/passwd"}}' "deny"
+run_decision "write-safety" "write-safety denies" \
+  '{"permission_mode":"bypassPermissions","tool_name":"Write","tool_input":{"file_path":"/repo/.env"}}' "deny"
+echo ""
+
+# Interactive sessions must still ask, not deny.
+echo "📦 interactive still asks"
+run_decision "git-safety" "git-safety asks" \
+  '{"permission_mode":"auto","tool_name":"Bash","tool_input":{"command":"git reset --hard HEAD~3"}}' "ask"
+run_decision "write-safety" "write-safety asks" \
+  '{"permission_mode":"default","tool_name":"Write","tool_input":{"file_path":"/repo/.env"}}' "ask"
 echo ""
 
 # Summary

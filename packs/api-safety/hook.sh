@@ -71,10 +71,20 @@ if [ -f "$ALLOWLIST" ]; then
 fi
 
 # Ask for confirmation
-jq -n --arg m "$METHOD" --arg c "$CMD" '{
+# "ask" is silently allowed when the permission system is skipped
+# (--dangerously-skip-permissions); "deny" is the only decision still enforced.
+if [ "$(echo "$INPUT" | jq -r '.permission_mode // ""')" = "bypassPermissions" ]; then
+  DECISION="deny"
+  PROMPT="Blocked — this session has permission prompts disabled, so it cannot be approved interactively."
+else
+  DECISION="ask"
+  PROMPT="Do you want to allow this?"
+fi
+
+jq -n --arg d "$DECISION" --arg q "$PROMPT" --arg m "$METHOD" --arg c "$CMD" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
-    permissionDecision: "ask",
-    permissionDecisionReason: ("🛡️ Destructive operation detected: " + $m + " request to external API.\nCommand: " + $c + "\n\nDo you want to allow this?")
+    permissionDecision: $d,
+    permissionDecisionReason: ("🛡️ Destructive operation detected: " + $m + " request to external API.\nCommand: " + $c + "\n\n" + $q)
   }
 }'
