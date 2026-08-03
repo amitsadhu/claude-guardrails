@@ -24,6 +24,7 @@ Claude Code is powerful — but one wrong `curl -X DELETE` or `git push --force`
 - **Detects** database destructive commands (DROP TABLE, TRUNCATE) and pauses for approval
 - **Alerts** on secret/credential leakage in commands
 - **Guards** infrastructure operations (terraform destroy, kubectl delete) with explicit approval
+- **Covers** the Write/Edit tools too, so secrets can't be overwritten without passing through a shell
 
 All hooks are deterministic (no LLM judgment) — they block or allow based on pattern matching. Fast, reliable, predictable.
 
@@ -38,6 +39,7 @@ All hooks are deterministic (no LLM judgment) — they block or allow based on p
 | **secret-guard** | Commands that expose .env, credentials, API keys | High |
 | **infra-safety** | terraform destroy, kubectl delete, cloud resource deletion | High |
 | **exec-safety** | curl \| bash, eval, sudo, pkexec, obfuscated execution | High |
+| **write-safety** | Write/Edit to .env, keys, certs, `.ssh/`, `.aws/`, `.gnupg/` | Critical |
 
 ## Installation
 
@@ -65,12 +67,12 @@ cd claude-guardrails
 
 ## How It Works
 
-Each guardrail pack is a shell script that runs as a Claude Code [PreToolUse hook](https://docs.anthropic.com/en/docs/claude-code/hooks). When Claude tries to execute a Bash command:
+Each guardrail pack is a shell script that runs as a Claude Code [PreToolUse hook](https://docs.anthropic.com/en/docs/claude-code/hooks). Most packs match the `Bash` tool; `write-safety` matches `Write|Edit|MultiEdit`. Each pack declares its own `matcher` in `manifest.json`, and the installer groups packs into one settings block per matcher.
 
-1. The hook receives the command as JSON on stdin
-2. Extracts the command string with `jq`
+1. The hook receives the tool call as JSON on stdin
+2. Extracts `tool_input.command` (or `tool_input.file_path`) with `jq`
 3. Pattern-matches against known dangerous operations
-4. Returns `permissionDecision: "deny"` to block, or exits 0 to allow
+4. Returns `permissionDecision: "ask"` to prompt, `"deny"` to block, or exits 0 to allow
 
 ```
 Claude: "I'll delete the old resource..."
@@ -79,6 +81,19 @@ Claude: "I'll delete the old resource..."
   → User sees confirmation prompt: "Do you want to allow this?"
   → User decides: Allow or Deny
 ```
+
+### Sessions that skip permissions
+
+If Claude Code runs with `--dangerously-skip-permissions` (which is what some
+wrappers pass for their "auto"/YOLO toggle — Orca, for one), the permission
+system is skipped entirely and an `ask` decision is **silently allowed**. `deny`
+is the only decision still enforced there.
+
+Every pack reads `permission_mode` from the hook payload and returns `deny`
+instead of `ask` when it is `bypassPermissions`, so guardrails still hold. The
+tradeoff is that the operation cannot be approved interactively in such a
+session — re-run without the flag if you need to allow it, or add an allowlist
+entry.
 
 ## Verification
 
@@ -189,6 +204,26 @@ Blocks risky execution patterns.
 - `eval` with untrusted input
 - `sudo` / `pkexec`
 - Base64-encoded command execution
+
+### write-safety
+
+The other packs match the `Bash` tool only, so `Write`, `Edit`, and `MultiEdit`
+reach the filesystem without passing through any of them — an agent can
+overwrite `.env` directly even with `secret-guard` installed. This pack closes
+that path by matching on `tool_input.file_path`.
+
+**Blocks:**
+- `.env`, `.env.*`, `*.env`
+- `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`
+- `.netrc`, `.npmrc`, `.htpasswd`
+- Any filename containing `credential`
+- Anything under `.ssh/`, `.aws/`, `.gnupg/`, `.config/gcloud/`
+
+**Allows:**
+- Templates: `*.example`, `*.sample`, `*.template`, `*.dist`
+- Everything else, including `package.json` / `Dockerfile` / `Makefile` — these
+  are edited constantly and live in version control, so prompting on them is
+  noise rather than safety
 
 ## Contributing
 
